@@ -486,3 +486,194 @@ INSERT INTO complaints (user_id, project_id, subject, description, status, admin
 (26, 11,   'Unable to upload audio files','Audio files larger than 10MB cannot be shared.',                  'Open',     NULL,                                                            '2026-11-18 09:00:00'),
 (13, NULL, 'Spam proposals',              'Another user is copying my proposal text.',                       'Open',     NULL,                                                            '2026-11-21 09:00:00'),
 (25, 10,   'Contract terms',              'Need to add a confidentiality clause to the assignment.',         'Open',     NULL,                                                            '2026-11-12 09:00:00');
+
+DELIMITER $$
+
+CREATE FUNCTION fn_platform_fee(p_amount DECIMAL(10,2))
+RETURNS DECIMAL(10,2)
+DETERMINISTIC
+BEGIN
+    RETURN ROUND(p_amount * 0.10, 2);
+END$$
+
+CREATE FUNCTION fn_user_rating(p_user_id INT)
+RETURNS DECIMAL(3,2)
+READS SQL DATA
+BEGIN
+    DECLARE v_rating DECIMAL(3,2);
+
+    SELECT IFNULL(AVG(rating), 0) INTO v_rating
+    FROM reviews
+    WHERE reviewee_id = p_user_id;
+
+    RETURN v_rating;
+END$$
+
+CREATE FUNCTION fn_shared_project_count(p_user_id INT)
+RETURNS INT
+READS SQL DATA
+BEGIN
+    DECLARE v_count INT;
+
+    SELECT COUNT(*) INTO v_count
+    FROM assignments a
+    JOIN projects p    ON a.project_id = p.project_id
+    JOIN clients c     ON p.client_id = c.client_id
+    JOIN freelancers f ON a.freelancer_id = f.freelancer_id
+    WHERE c.user_id = p_user_id
+       OR f.user_id = p_user_id;
+
+    RETURN v_count;
+END$$
+
+DELIMITER ;
+
+CREATE VIEW vw_freelancer_summary AS
+SELECT f.freelancer_id,
+       u.user_id,
+       u.full_name,
+       f.title,
+       COUNT(a.assignment_id) AS total_projects,
+       IFNULL(SUM(CASE WHEN a.status = 'Completed' THEN 1 ELSE 0 END), 0) AS completed_projects,
+       IFNULL(SUM(a.amount_paid), 0) AS total_received,
+       fn_user_rating(u.user_id) AS avg_rating
+FROM freelancers f
+JOIN users u ON f.user_id = u.user_id
+LEFT JOIN assignments a ON a.freelancer_id = f.freelancer_id
+GROUP BY f.freelancer_id, u.user_id, u.full_name, f.title;
+
+CREATE VIEW vw_client_summary AS
+SELECT c.client_id,
+       u.user_id,
+       u.full_name,
+       IFNULL(c.company_name, 'Individual') AS company_name,
+       COUNT(p.project_id) AS total_projects,
+       IFNULL(SUM(CASE WHEN p.status = 'Open' THEN 1 ELSE 0 END), 0) AS open_projects,
+       IFNULL(SUM(CASE WHEN p.status IN ('Assigned','In Progress') THEN 1 ELSE 0 END), 0) AS active_projects,
+       IFNULL(SUM(CASE WHEN p.status = 'Completed' THEN 1 ELSE 0 END), 0) AS completed_projects,
+       IFNULL(SUM(a.amount_paid), 0) AS total_spent
+FROM clients c
+JOIN users u ON c.user_id = u.user_id
+LEFT JOIN projects p ON p.client_id = c.client_id
+LEFT JOIN assignments a ON a.project_id = p.project_id
+GROUP BY c.client_id, u.user_id, u.full_name, c.company_name;
+
+CREATE VIEW vw_project_payment_summary AS
+SELECT a.assignment_id,
+       p.project_id,
+       p.title,
+       p.client_id,
+       a.freelancer_id,
+       cu.full_name AS client_name,
+       fu.full_name AS freelancer_name,
+       a.agreed_amount,
+       a.amount_paid,
+       (a.agreed_amount - a.amount_paid) AS outstanding,
+       a.payment_status,
+       fn_platform_fee(a.amount_paid) AS platform_fee,
+       p.status AS project_status
+FROM assignments a
+JOIN projects p    ON a.project_id = p.project_id
+JOIN clients c     ON p.client_id = c.client_id
+JOIN users cu      ON c.user_id = cu.user_id
+JOIN freelancers f ON a.freelancer_id = f.freelancer_id
+JOIN users fu      ON f.user_id = fu.user_id;
+
+CREATE VIEW vw_category_report AS
+SELECT cat.category_id,
+       cat.category_name,
+       COUNT(p.project_id) AS total_projects,
+       IFNULL(SUM(CASE WHEN p.status = 'Open' THEN 1 ELSE 0 END), 0) AS open_projects,
+       IFNULL(SUM(CASE WHEN p.status = 'Completed' THEN 1 ELSE 0 END), 0) AS completed_projects,
+       IFNULL(SUM(p.budget), 0) AS total_budget,
+       IFNULL(SUM(a.amount_paid), 0) AS total_paid
+FROM ai_categories cat
+LEFT JOIN projects p    ON p.category_id = cat.category_id
+LEFT JOIN assignments a ON a.project_id = p.project_id
+GROUP BY cat.category_id, cat.category_name;
+
+DELIMITER $$
+
+CREATE PROCEDURE sp_create_project(
+    IN p_client_id   INT,
+    IN p_category_id INT,
+    IN p_title       VARCHAR(150),
+    IN p_description TEXT,
+    IN p_budget      DECIMAL(10,2),
+    IN p_deadline    DATE
+)
+BEGIN
+    IF p_budget <= 0 THEN
+        SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Budget must be greater than zero';
+    END IF;
+
+    IF p_deadline <= CURDATE() THEN
+        SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Deadline must be a future date';
+    END IF;
+
+    INSERT INTO projects (client_id, category_id, title, description, budget, deadline)
+    VALUES (p_client_id, p_category_id, p_title, p_description, p_budget, p_deadline);
+
+    SELECT LAST_INSERT_ID() AS new_project_id;
+END$$
+
+CREATE PROCEDURE sp_revenue_report(
+    IN p_start_date DATE,
+    IN p_end_date   DATE
+)
+BEGIN
+    SELECT DATE_FORMAT(payment_date, '%Y-%m') AS pay_month,
+           COUNT(*) AS number_of_payments,
+           SUM(amount) AS total_paid,
+           fn_platform_fee(SUM(amount)) AS platform_revenue
+    FROM payments
+    WHERE payment_status = 'Completed'
+      AND DATE(payment_date) BETWEEN p_start_date AND p_end_date
+    GROUP BY DATE_FORMAT(payment_date, '%Y-%m')
+    ORDER BY pay_month;
+END$$
+
+CREATE PROCEDURE sp_find_freelancers_by_skill(
+    IN p_skill_id INT
+)
+BEGIN
+    SELECT f.freelancer_id,
+           u.full_name,
+           f.title,
+           f.hourly_rate,
+           f.experience_years,
+           fs.skill_level,
+           fn_user_rating(u.user_id) AS rating
+    FROM freelancer_skills fs
+    JOIN freelancers f ON fs.freelancer_id = f.freelancer_id
+    JOIN users u       ON f.user_id = u.user_id
+    WHERE fs.skill_id = p_skill_id
+      AND u.status = 'Active'
+    ORDER BY rating DESC, f.experience_years DESC;
+END$$
+
+DELIMITER ;
+
+CREATE TABLE login_history (
+    log_id         INT AUTO_INCREMENT PRIMARY KEY,
+    user_id        INT NULL,
+    email_entered  VARCHAR(100) NOT NULL,
+    status         ENUM('Success','Failed') NOT NULL,
+    ip_address     VARCHAR(45),
+    login_time     DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY (user_id) REFERENCES users(user_id) ON DELETE CASCADE
+);
+
+INSERT INTO login_history (user_id, email_entered, status, ip_address, login_time) VALUES
+(1,    'admin@poch.lk',        'Success', '192.168.1.10', '2026-11-20 08:45:12'),
+(2,    'nimal@poch.lk',        'Success', '192.168.1.22', '2026-11-20 09:02:40'),
+(16,   'ruwan@lankamart.lk',   'Success', '112.134.45.18', '2026-11-20 10:15:03'),
+(4,    'kasunj@sltnet.lk',     'Failed',  '175.157.32.9',  '2026-11-21 11:20:55'),
+(4,    'kasunj@sltnet.lk',     'Success', '175.157.32.9',  '2026-11-21 11:21:30'),
+(NULL, 'hacker@test.com',      'Failed',  '45.83.64.120',  '2026-11-21 23:48:02'),
+(18,   'anjali@healthplus.lk', 'Success', '112.135.10.77', '2026-11-22 14:05:19'),
+(9,    'sandunih@sltnet.lk',   'Success', '175.157.88.41', '2026-11-23 16:40:08'),
+(3,    'shalini@poch.lk',      'Success', '192.168.1.23', '2026-11-24 09:10:44'),
+(26,   'sahank@sltnet.lk',     'Failed',  '112.134.99.5',  '2026-11-24 19:30:27'),
+(26,   'sahank@sltnet.lk',     'Success', '112.134.99.5',  '2026-11-24 19:31:02'),
+(1,    'admin@poch.lk',        'Success', '192.168.1.10', '2026-11-25 08:30:15');
