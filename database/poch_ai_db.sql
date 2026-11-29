@@ -214,3 +214,371 @@ CREATE TABLE complaints (
     FOREIGN KEY (project_id) REFERENCES projects(project_id) ON DELETE SET NULL
 );
 
+
+-- =====================================================================
+-- Section 3: Triggers
+-- =====================================================================
+
+-- Trigger 1: when a freelancer is hired (a new assignment row),
+--   * the project status changes to 'Assigned'
+--   * the chosen proposal becomes 'Accepted'
+--   * every other proposal for the same project becomes 'Rejected'
+DELIMITER $$
+
+CREATE TRIGGER trg_after_assignment_insert
+AFTER INSERT ON assignments
+FOR EACH ROW
+BEGIN
+    UPDATE projects
+    SET status = 'Assigned'
+    WHERE project_id = NEW.project_id;
+
+    UPDATE proposals
+    SET status = 'Accepted'
+    WHERE proposal_id = NEW.proposal_id;
+
+    UPDATE proposals
+    SET status = 'Rejected'
+    WHERE project_id = NEW.project_id
+      AND proposal_id <> NEW.proposal_id;
+END$$
+
+-- Trigger 2: when a payment is recorded,
+--   * amount_paid in the assignment goes up by the payment amount
+--   * payment_status changes to 'Partially Paid' or 'Fully Paid'
+--   Failed or pending payments do not change anything.
+CREATE TRIGGER trg_after_payment_insert
+AFTER INSERT ON payments
+FOR EACH ROW
+BEGIN
+    IF NEW.payment_status = 'Completed' THEN
+        UPDATE assignments
+        SET payment_status = CASE
+                                 WHEN amount_paid + NEW.amount >= agreed_amount THEN 'Fully Paid'
+                                 ELSE 'Partially Paid'
+                             END,
+            amount_paid = amount_paid + NEW.amount
+        WHERE assignment_id = NEW.assignment_id;
+    END IF;
+END$$
+
+DELIMITER ;
+
+
+-- =====================================================================
+-- Section 4: Sample Data (at least 10 rows per table)
+-- =====================================================================
+
+-- @pw is the bcrypt hash of 'password123', shared by every sample user
+SET @pw = '$2y$10$UiomPIgcExMKST7RiUoP9uo9MS/MOqlbyJAzHE.0GZXaKk6m07MDa';
+
+-- 4.1 users: 1 admin, 2 managers, 12 freelancers, 12 clients
+INSERT INTO users (user_id, full_name, email, password, phone, role, created_at) VALUES
+(1,  'Poch Admin',            'admin@poch.lk',            @pw, '0112589634', 'admin',      '2026-01-05 09:00:00'),
+(2,  'Nimal Perera',          'nimal@poch.lk',            @pw, '0773458921', 'manager',    '2026-01-10 09:00:00'),
+(3,  'Shalini Fernando',      'shalini@poch.lk',          @pw, '0714526387', 'manager',    '2026-01-12 09:00:00'),
+(4,  'Kasun Jayasinghe',      'kasunj@sltnet.lk',         @pw, '0771452368', 'freelancer', '2026-02-01 10:00:00'),
+(5,  'Tharushi Silva',        'tharushis@sltnet.lk',      @pw, '0712589634', 'freelancer', '2026-02-03 10:00:00'),
+(6,  'Ravindu Bandara',       'ravindub@sltnet.lk',       @pw, '0756321478', 'freelancer', '2026-02-05 10:00:00'),
+(7,  'Dilini Wickramasinghe', 'diliniw@sltnet.lk',        @pw, '0768954123', 'freelancer', '2026-02-08 10:00:00'),
+(8,  'Ahamed Rizvi',          'ahamedr@sltnet.lk',        @pw, '0778523691', 'freelancer', '2026-02-10 10:00:00'),
+(9,  'Sanduni Herath',        'sandunih@sltnet.lk',       @pw, '0702365478', 'freelancer', '2026-02-14 10:00:00'),
+(10, 'Chamod Rathnayake',     'chamodr@sltnet.lk',        @pw, '0723698521', 'freelancer', '2026-02-18 10:00:00'),
+(11, 'Tharshika Rajendran',   'tharshikar@sltnet.lk',     @pw, '0745896321', 'freelancer', '2026-02-20 10:00:00'),
+(12, 'Lahiru Gunawardena',    'lahirug@sltnet.lk',        @pw, '0789632145', 'freelancer', '2026-02-25 10:00:00'),
+(13, 'Ishara Fonseka',        'isharaf@sltnet.lk',        @pw, '0714785236', 'freelancer', '2026-03-01 10:00:00'),
+(14, 'Isuru Madushanka',      'isurum@sltnet.lk',         @pw, '0763214598', 'freelancer', '2026-03-04 10:00:00'),
+(15, 'Nethmi Abeysekara',     'nethmia@sltnet.lk',        @pw, '0751478523', 'freelancer', '2026-03-08 10:00:00'),
+(16, 'Ruwan Senanayake',      'ruwan@lankamart.lk',       @pw, '0772589631', 'client',     '2026-03-10 11:00:00'),
+(17, 'Malith Karunaratne',    'malith@blueocean.lk',      @pw, '0718523697', 'client',     '2026-03-12 11:00:00'),
+(18, 'Dr. Anjali Mendis',     'anjali@healthplus.lk',     @pw, '0764123589', 'client',     '2026-03-15 11:00:00'),
+(19, 'Suresh Wijesinghe',     'suresh@ceylontea.lk',      @pw, '0779874563', 'client',     '2026-03-18 11:00:00'),
+(20, 'Hiruni Dissanayake',    'hiruni@smartbank.lk',      @pw, '0713698524', 'client',     '2026-03-20 11:00:00'),
+(21, 'Kavinda Peris',         'kavinda@edunext.lk',       @pw, '0752147896', 'client',     '2026-03-24 11:00:00'),
+(22, 'Asela Rajapaksha',      'asela@greenagri.lk',       @pw, '0786541239', 'client',     '2026-03-28 11:00:00'),
+(23, 'Nadeesha Gamage',       'nadeesha@travelease.lk',   @pw, '0703258741', 'client',     '2026-04-01 11:00:00'),
+(24, 'Thilina Ekanayake',     'thilina@finedge.lk',       @pw, '0724569871', 'client',     '2026-04-05 11:00:00'),
+(25, 'Dr. Roshan Alwis',      'roshan@mediscan.lk',       @pw, '0742587413', 'client',     '2026-04-08 11:00:00'),
+(26, 'Sahan Kumara',          'sahank@sltnet.lk',         @pw, '0769632587', 'client',     '2026-04-12 11:00:00'),
+(27, 'Oshadi Ranasinghe',     'oshadir@sltnet.lk',        @pw, '0774125896', 'client',     '2026-04-15 11:00:00');
+
+
+-- 4.2 freelancers (hourly rate in LKR)
+INSERT INTO freelancers (freelancer_id, user_id, title, bio, hourly_rate, experience_years, country) VALUES
+(1,  4,  'Machine Learning Engineer',     'Builds predictive models for business problems using Python and scikit-learn.', 7500.00, 4, 'Sri Lanka'),
+(2,  5,  'NLP Specialist',                'Text classification, sentiment analysis and transformer models.',             9000.00, 5, 'Sri Lanka'),
+(3,  6,  'Computer Vision Engineer',      'Object detection and image classification with OpenCV and YOLO.',            8400.00, 4, 'Sri Lanka'),
+(4,  7,  'Data Analyst',                  'Turns raw data into clear Power BI dashboards and insights.',                 5400.00, 3, 'Sri Lanka'),
+(5,  8,  'Deep Learning Researcher',      'Designs CNN and RNN models for medical and industrial images.',               10500.00, 6, 'Sri Lanka'),
+(6,  9,  'Generative AI Developer',       'Builds LLM apps, chat assistants and AI image tools with LangChain.',         9600.00, 3, 'Sri Lanka'),
+(7,  10, 'MLOps Engineer',                'Deploys and monitors ML models with Docker, Kubernetes and CI/CD.',           9000.00, 4, 'Sri Lanka'),
+(8,  11, 'Chatbot Developer',             'Customer service chatbots using Rasa and Dialogflow.',                       6600.00, 3, 'Sri Lanka'),
+(9,  12, 'Data Scientist',                'Statistical modelling, forecasting and risk scoring.',                        8100.00, 5, 'Sri Lanka'),
+(10, 13, 'AI Consultant',                 'Helps companies plan and adopt AI solutions.',                                12000.00, 8, 'Sri Lanka'),
+(11, 14, 'Speech Recognition Engineer',   'Speech-to-text and voice command systems, including Sinhala.',               7800.00, 3, 'Sri Lanka'),
+(12, 15, 'Recommender Systems Engineer',  'Personalised recommendation engines for e-commerce and travel.',              8700.00, 4, 'Sri Lanka');
+
+
+-- 4.3 clients
+INSERT INTO clients (client_id, user_id, client_type, company_name, industry, country) VALUES
+(1,  16, 'Organization', 'LankaMart Retail',      'Retail',       'Sri Lanka'),
+(2,  17, 'Organization', 'BlueOcean Logistics',   'Logistics',    'Sri Lanka'),
+(3,  18, 'Organization', 'HealthPlus Hospitals',  'Healthcare',   'Sri Lanka'),
+(4,  19, 'Organization', 'Ceylon Tea Exports',    'Agriculture',  'Sri Lanka'),
+(5,  20, 'Organization', 'SmartBank PLC',         'Banking',      'Sri Lanka'),
+(6,  21, 'Organization', 'EduNext Academy',       'Education',    'Sri Lanka'),
+(7,  22, 'Organization', 'GreenAgri Lanka',       'Agriculture',  'Sri Lanka'),
+(8,  23, 'Organization', 'TravelEase Tours',      'Tourism',      'Sri Lanka'),
+(9,  24, 'Organization', 'FinEdge Capital',       'Finance',      'Sri Lanka'),
+(10, 25, 'Organization', 'MediScan Labs',         'Healthcare',   'Sri Lanka'),
+(11, 26, 'Individual',   NULL,                    'Technology',   'Sri Lanka'),
+(12, 27, 'Individual',   NULL,                    'E-commerce',   'Sri Lanka');
+
+
+-- 4.4 AI categories
+INSERT INTO ai_categories (category_id, category_name, description) VALUES
+(1,  'Machine Learning',            'Predictive models, classification and regression'),
+(2,  'Deep Learning',               'Neural networks such as CNNs, RNNs and transformers'),
+(3,  'Natural Language Processing', 'Understanding and generating human language'),
+(4,  'Computer Vision',             'Image and video analysis'),
+(5,  'Generative AI',               'LLM applications and AI content generation'),
+(6,  'Data Analytics',              'Dashboards, reports and data insights'),
+(7,  'Speech Recognition',          'Speech-to-text and voice assistants'),
+(8,  'Recommender Systems',         'Personalised product and content recommendations'),
+(9,  'MLOps',                       'Deploying and maintaining ML models in production'),
+(10, 'Conversational AI',           'Chatbots and virtual assistants');
+
+
+-- 4.5 skills
+INSERT INTO skills (skill_id, skill_name, category_id) VALUES
+(1,  'Python',                    1),
+(2,  'Scikit-learn',              1),
+(3,  'TensorFlow',                2),
+(4,  'PyTorch',                   2),
+(5,  'NLTK',                      3),
+(6,  'Hugging Face Transformers', 3),
+(7,  'OpenCV',                    4),
+(8,  'YOLO Object Detection',     4),
+(9,  'Prompt Engineering',        5),
+(10, 'LangChain',                 5),
+(11, 'Power BI',                  6),
+(12, 'SQL',                       6),
+(13, 'Speech-to-Text',            7),
+(14, 'Docker & Kubernetes',       9),
+(15, 'Rasa',                      10);
+
+
+-- 4.6 services
+INSERT INTO services (service_id, service_name, category_id, description) VALUES
+(1,  'Predictive Model Development',   1,  'Build a model that predicts future outcomes'),
+(2,  'Neural Network Design',          2,  'Design and train a custom deep learning model'),
+(3,  'Sentiment Analysis',             3,  'Find positive / negative opinions in text'),
+(4,  'Text Summarization',             3,  'Automatically summarise long documents'),
+(5,  'Image Classification',           4,  'Classify images into categories'),
+(6,  'Object Detection System',        4,  'Detect and count objects in images or video'),
+(7,  'Custom LLM Application',         5,  'Build an app powered by a large language model'),
+(8,  'AI Image Generation',            5,  'Generate product or marketing images with AI'),
+(9,  'Business Dashboard',             6,  'Interactive dashboard for business data'),
+(10, 'Data Cleaning & EDA',            6,  'Clean data and explore it with charts'),
+(11, 'Voice Assistant',                7,  'Voice controlled assistant or commands'),
+(12, 'Product Recommendation Engine',  8,  'Recommend products to customers'),
+(13, 'Model Deployment',               9,  'Put a trained model into production'),
+(14, 'Customer Support Chatbot',       10, 'Chatbot that answers customer questions');
+
+
+-- 4.7 freelancer skills
+INSERT INTO freelancer_skills (freelancer_id, skill_id, skill_level) VALUES
+(1, 1, 'Expert'), (1, 2, 'Expert'), (1, 12, 'Intermediate'),
+(2, 1, 'Expert'), (2, 5, 'Expert'), (2, 6, 'Expert'),
+(3, 1, 'Intermediate'), (3, 7, 'Expert'), (3, 8, 'Expert'),
+(4, 11, 'Expert'), (4, 12, 'Expert'),
+(5, 3, 'Expert'), (5, 4, 'Expert'), (5, 7, 'Intermediate'),
+(6, 9, 'Expert'), (6, 10, 'Expert'), (6, 1, 'Intermediate'),
+(7, 14, 'Expert'), (7, 1, 'Intermediate'),
+(8, 15, 'Expert'), (8, 5, 'Intermediate'),
+(9, 1, 'Expert'), (9, 2, 'Expert'), (9, 12, 'Expert'),
+(10, 9, 'Intermediate'), (10, 11, 'Beginner'),
+(11, 13, 'Expert'), (11, 1, 'Intermediate'),
+(12, 1, 'Expert'), (12, 2, 'Intermediate');
+
+
+-- 4.8 freelancer services (price in LKR)
+INSERT INTO freelancer_services (freelancer_id, service_id, price) VALUES
+(1, 1, 360000.00),
+(2, 3, 270000.00),  (2, 4, 300000.00),
+(3, 5, 330000.00), (3, 6, 540000.00),
+(4, 9, 180000.00),  (4, 10, 120000.00),
+(5, 2, 750000.00), (5, 5, 450000.00),
+(6, 7, 480000.00), (6, 8, 150000.00),
+(7, 13, 270000.00),
+(8, 14, 240000.00),
+(9, 1, 450000.00), (9, 10, 150000.00),
+(11, 11, 255000.00),
+(12, 12, 390000.00);
+
+
+-- 4.9 projects (budget in LKR)
+INSERT INTO projects (project_id, client_id, category_id, title, description, budget, deadline, posted_date) VALUES
+(1,  1,  1, 'Customer Churn Prediction Model',          'Predict which loyalty card customers are likely to stop shopping with us.',            450000.00, '2026-06-30', '2026-05-20 09:00:00'),
+(2,  2,  4, 'Warehouse Package Detection',               'Detect and count packages on conveyor belts using CCTV video.',                        660000.00, '2026-07-25', '2026-06-01 09:00:00'),
+(3,  3,  3, 'Patient Feedback Sentiment Analysis',       'Analyse patient feedback forms and group them as positive, neutral or negative.',      360000.00, '2026-07-20', '2026-06-18 09:00:00'),
+(4,  4,  6, 'Tea Export Sales Dashboard',                'Power BI dashboard showing monthly tea export sales by country.',                      240000.00,  '2026-07-25', '2026-06-28 09:00:00'),
+(5,  5,  1, 'Loan Default Risk Scoring',                 'Score loan applicants by their risk of default using past loan data.',                 750000.00, '2026-09-10', '2026-07-15 09:00:00'),
+(6,  6,  10, 'Student Support Chatbot',                  'Chatbot that answers student questions about courses and fees.',                       300000.00, '2026-08-30', '2026-08-01 09:00:00'),
+(7,  7,  4, 'Crop Disease Detection from Leaf Images',   'Mobile-friendly model that detects paddy leaf diseases from photos.',                  540000.00, '2026-12-15', '2026-09-01 09:00:00'),
+(8,  8,  8, 'Tour Package Recommendation Engine',        'Recommend tour packages to website visitors based on their interests.',                420000.00, '2026-12-01', '2026-09-20 09:00:00'),
+(9,  9,  5, 'Financial Report Summarizer with LLM',      'Summarise quarterly financial reports into one page using an LLM.',                    600000.00, '2026-12-20', '2026-09-28 09:00:00'),
+(10, 10, 2, 'X-Ray Image Classification',                'Deep learning model to flag chest X-rays that need urgent review.',                    900000.00, '2027-01-31', '2026-10-25 09:00:00'),
+(11, 11, 7, 'Sinhala Voice Command Recognition',         'Recognise 20 simple Sinhala voice commands for a smart home app.',                     270000.00,  '2027-01-15', '2026-11-01 09:00:00'),
+(12, 12, 5, 'AI Product Image Generator for Online Store','Generate clean product photos with AI for an online clothing store.',                  210000.00,  '2026-09-10', '2026-08-20 09:00:00'),
+(13, 1,  9, 'Deploy ML Models with Docker on AWS',       'Containerise our churn model and deploy it with monitoring.',                          330000.00, '2027-01-20', '2026-11-10 09:00:00'),
+(14, 3,  6, 'Hospital Bed Occupancy Forecast',           'Forecast daily bed occupancy for the next 30 days.',                                   390000.00, '2027-02-10', '2026-11-14 09:00:00'),
+(15, 5,  3, 'Fraud Alert Email Classifier',              'Classify incoming customer emails that report possible fraud.',                        480000.00, '2027-02-15', '2026-11-18 09:00:00'),
+(16, 2,  10, 'WhatsApp Delivery Tracking Bot',           'Chatbot that tells customers where their delivery is.',                                285000.00,  '2027-01-31', '2026-11-20 09:00:00');
+
+
+-- 4.10 skills needed by each project
+INSERT INTO project_skills (project_id, skill_id) VALUES
+(1, 1), (1, 2),
+(2, 7), (2, 8),
+(3, 5), (3, 6),
+(4, 11), (4, 12),
+(5, 1), (5, 2),
+(6, 15),
+(7, 3), (7, 7),
+(8, 1), (8, 2),
+(9, 9), (9, 10),
+(10, 3), (10, 4),
+(11, 13),
+(12, 9),
+(13, 14),
+(14, 1), (14, 12),
+(15, 5), (15, 6),
+(16, 15);
+
+
+-- 4.11 project requirements
+INSERT INTO project_requirements (project_id, requirement_text, priority) VALUES
+(1,  'Model accuracy must be at least 85%',                  'High'),
+(1,  'Provide a short report explaining the main factors',   'Medium'),
+(2,  'Must work on 1080p CCTV footage',                      'High'),
+(2,  'Count accuracy above 95%',                             'High'),
+(3,  'Support English and Sinhala feedback',                 'High'),
+(4,  'Dashboard must refresh from Excel files',              'Medium'),
+(5,  'Model must be explainable to bank auditors',           'High'),
+(6,  'Bot must hand over to a human when it cannot answer',  'Medium'),
+(7,  'Model size under 50 MB to run on phones',              'High'),
+(8,  'Recommendations must update every night',              'Low'),
+(9,  'Summary must not exceed one A4 page',                  'Medium'),
+(10, 'Sensitivity must be above 90%',                        'High'),
+(10, 'Patient data must stay on hospital servers',           'High'),
+(11, 'Works offline on Android',                             'Medium'),
+(12, 'White background, 1080x1080 images',                   'Low'),
+(13, 'Use Docker and AWS free tier where possible',          'Medium'),
+(14, 'Daily forecast with weekly summary',                   'Medium'),
+(15, 'False positive rate below 5%',                         'High'),
+(16, 'Integrate with WhatsApp Business API',                 'High');
+
+
+-- 4.12 proposals
+INSERT INTO proposals (proposal_id, project_id, freelancer_id, bid_amount, delivery_days, cover_letter, submitted_at) VALUES
+(1,  1,  1,  435000.00, 14, 'I have built churn models for two retail companies.',               '2026-05-22 10:00:00'),
+(2,  1,  9,  450000.00, 20, 'Experienced in customer analytics and forecasting.',                '2026-05-23 10:00:00'),
+(3,  2,  3,  630000.00, 25, 'I can train a YOLO model on your CCTV footage.',                    '2026-06-04 10:00:00'),
+(4,  2,  5,  660000.00, 30, 'Deep learning expert with industrial vision projects.',             '2026-06-05 10:00:00'),
+(5,  3,  2,  345000.00, 15, 'NLP specialist, I have worked with Sinhala text before.',           '2026-06-20 10:00:00'),
+(6,  3,  8,  360000.00, 18, 'I can build a sentiment model and a small dashboard.',              '2026-06-21 10:00:00'),
+(7,  4,  4,  234000.00,  10, 'Power BI expert, sample dashboards available.',                     '2026-06-30 10:00:00'),
+(8,  4,  9,  240000.00,  12, 'I can build the dashboard and add forecasting.',                    '2026-07-01 10:00:00'),
+(9,  5,  9,  720000.00, 30, 'Built credit risk models for a finance company.',                   '2026-07-18 10:00:00'),
+(10, 5,  1,  735000.00, 28, 'I can build an explainable model using SHAP values.',               '2026-07-19 10:00:00'),
+(11, 6,  8,  285000.00,  14, 'Rasa chatbot developer with education sector experience.',          '2026-08-03 10:00:00'),
+(12, 7,  5,  525000.00, 30, 'I will use a lightweight CNN that runs on phones.',                 '2026-09-05 10:00:00'),
+(13, 7,  3,  540000.00, 35, 'Computer vision engineer, I can collect extra leaf images.',        '2026-09-06 10:00:00'),
+(14, 8,  12, 405000.00, 21, 'Recommender systems are my main area.',                             '2026-09-24 10:00:00'),
+(15, 9,  6,  570000.00, 25, 'I build LLM apps with LangChain every week.',                       '2026-10-02 10:00:00'),
+(16, 9,  2,  585000.00, 20, 'NLP specialist, summarisation is one of my services.',              '2026-10-03 10:00:00'),
+(17, 10, 3,  855000.00, 40, 'I have worked on medical image classification.',                    '2026-10-28 10:00:00'),
+(18, 10, 5,  885000.00, 45, 'Deep learning researcher, published work on X-ray models.',         '2026-10-29 10:00:00'),
+(19, 11, 11, 264000.00,  20, 'I built a Sinhala speech model for my final year project.',         '2026-11-05 10:00:00'),
+(20, 12, 6,  204000.00,  7,  'I can generate 100 product images in a week.',                      '2026-08-22 10:00:00'),
+(21, 13, 7,  315000.00, 10, 'MLOps engineer, Docker and AWS certified.',                         '2026-11-12 10:00:00'),
+(22, 13, 10, 330000.00, 14, 'I can plan and set up the full deployment.',                        '2026-11-13 10:00:00'),
+(23, 14, 4,  375000.00, 18, 'I can build the forecast and a dashboard to show it.',              '2026-11-16 10:00:00'),
+(24, 14, 9,  390000.00, 15, 'Time-series forecasting is one of my strengths.',                   '2026-11-17 10:00:00'),
+(25, 15, 2,  465000.00, 20, 'I will fine-tune a transformer model for your emails.',             '2026-11-20 10:00:00'),
+(26, 15, 1,  480000.00, 22, 'Experienced with text classification using scikit-learn.',          '2026-11-21 10:00:00'),
+(27, 16, 8,  270000.00,  12, 'I have built WhatsApp bots for two delivery companies.',            '2026-11-22 10:00:00'),
+(28, 16, 10, 285000.00,  10, 'I can design the bot flow and integration plan.',                   '2026-11-23 10:00:00');
+
+
+-- 4.13 assignments (Trigger 1 runs here and sets project and proposal statuses)
+INSERT INTO assignments (assignment_id, project_id, freelancer_id, proposal_id, agreed_amount, start_date, end_date, status) VALUES
+(1,  1,  1,  1,  435000.00, '2026-06-05', '2026-06-25', 'Completed'),
+(2,  2,  3,  3,  630000.00, '2026-06-15', '2026-07-20', 'Completed'),
+(3,  3,  2,  5,  345000.00, '2026-07-01', '2026-07-18', 'Completed'),
+(4,  4,  4,  7,  234000.00,  '2026-07-10', '2026-07-22', 'Completed'),
+(5,  5,  9,  9,  720000.00, '2026-08-01', '2026-09-05', 'Completed'),
+(6,  6,  8,  11, 285000.00,  '2026-08-12', '2026-08-28', 'Completed'),
+(7,  7,  5,  12, 525000.00, '2026-09-15', NULL,         'Active'),
+(8,  8,  12, 14, 405000.00, '2026-10-01', NULL,         'Active'),
+(9,  9,  6,  15, 570000.00, '2026-10-10', NULL,         'Active'),
+(10, 10, 3,  17, 855000.00, '2026-11-10', NULL,         'Active'),
+(11, 11, 11, 19, 264000.00,  '2026-11-15', NULL,         'Active'),
+(12, 12, 6,  20, 204000.00,  '2026-09-01', '2026-09-09', 'Completed');
+
+
+-- Move older projects on from 'Assigned' to their real status
+UPDATE projects SET status = 'Completed'   WHERE project_id IN (1, 2, 3, 4, 5, 6, 12);
+UPDATE projects SET status = 'In Progress' WHERE project_id IN (7, 8, 9);
+
+
+-- 4.14 payments (Trigger 2 runs here and updates amount_paid and payment_status)
+INSERT INTO payments (payment_id, assignment_id, amount, payment_method, payment_status, payment_date) VALUES
+(1,  1,  217500.00,  'Bank Transfer', 'Completed', '2026-06-12 14:00:00'),
+(2,  1,  217500.00,  'Bank Transfer', 'Completed', '2026-06-26 14:00:00'),
+(3,  2,  315000.00, 'Credit Card',   'Completed', '2026-06-20 14:00:00'),
+(4,  2,  315000.00, 'Credit Card',   'Completed', '2026-07-21 14:00:00'),
+(5,  3,  345000.00, 'PayPal',        'Completed', '2026-07-19 14:00:00'),
+(6,  4,  234000.00,  'Bank Transfer', 'Completed', '2026-07-23 14:00:00'),
+(7,  5,  360000.00, 'Bank Transfer', 'Completed', '2026-08-05 14:00:00'),
+(8,  5,  360000.00, 'Bank Transfer', 'Completed', '2026-09-06 14:00:00'),
+(9,  6,  285000.00,  'Credit Card',   'Completed', '2026-08-29 14:00:00'),
+(10, 12, 204000.00,  'PayPal',        'Completed', '2026-09-10 14:00:00'),
+(11, 7,  262500.00,  'Credit Card',   'Completed', '2026-09-20 14:00:00'),
+(12, 8,  150000.00,  'PayPal',        'Completed', '2026-10-05 14:00:00'),
+(13, 9,  285000.00,  'Bank Transfer', 'Completed', '2026-10-15 14:00:00'),
+(14, 9,  90000.00,  'Credit Card',   'Failed',    '2026-11-12 14:00:00'),
+(15, 10, 300000.00, 'Credit Card',   'Completed', '2026-11-18 14:00:00');
+
+
+-- 4.15 reviews
+INSERT INTO reviews (assignment_id, reviewer_id, reviewee_id, rating, comment, review_date) VALUES
+(1,  16, 4,  5, 'Excellent model and clear explanation of results.',   '2026-06-27 10:00:00'),
+(1,  4,  16, 5, 'Very clear requirements and quick payments.',         '2026-06-27 12:00:00'),
+(2,  17, 6,  4, 'Good work, delivered a few days late.',               '2026-07-22 10:00:00'),
+(2,  6,  17, 5, 'Great client, provided good sample videos.',          '2026-07-22 12:00:00'),
+(3,  18, 5,  5, 'Handled Sinhala text very well.',                     '2026-07-20 10:00:00'),
+(3,  5,  18, 4, 'Helpful team, some delays in sharing data.',          '2026-07-20 12:00:00'),
+(4,  19, 7,  4, 'Nice dashboard, easy to use.',                        '2026-07-24 10:00:00'),
+(4,  7,  19, 4, 'Good communication.',                                 '2026-07-24 12:00:00'),
+(5,  20, 12, 5, 'Very professional and the model is explainable.',     '2026-09-07 10:00:00'),
+(5,  12, 20, 5, 'Excellent client to work with.',                      '2026-09-07 12:00:00'),
+(6,  21, 11, 3, 'Chatbot works but needed several fixes.',             '2026-08-30 10:00:00'),
+(6,  11, 21, 4, 'Requirements changed a few times but fair client.',   '2026-08-30 12:00:00'),
+(12, 27, 9,  5, 'Amazing product images, very fast.',                  '2026-09-11 10:00:00');
+
+
+-- 4.16 complaints and disputes
+INSERT INTO complaints (user_id, project_id, subject, description, status, admin_response, created_at) VALUES
+(17, 2,    'Late delivery',               'The final model was delivered 5 days after the agreed date.',     'Resolved', 'Freelancer warned. Client offered a discount on next project.', '2026-07-21 09:00:00'),
+(11, 6,    'Requirement changes',         'Client changed the requirements three times without extra pay.',  'Resolved', 'Discussed with both parties, extra work was paid.',              '2026-08-25 09:00:00'),
+(21, 6,    'Chatbot bugs',                'Chatbot gave wrong fee information to students.',                 'Resolved', 'Freelancer fixed the issues within 3 days.',                     '2026-08-29 09:00:00'),
+(9,  9,    'Payment failed',              'My second payment failed and I have not been paid yet.',          'Open',     NULL,                                                            '2026-11-13 09:00:00'),
+(22, 7,    'Progress update needed',      'No progress update has been shared for two weeks.',               'Open',     NULL,                                                            '2026-11-05 09:00:00'),
+(23, 8,    'Data privacy question',       'Need confirmation that customer data will not be shared.',        'Resolved', 'Freelancer signed an NDA through the platform.',                 '2026-10-08 09:00:00'),
+(8,  NULL, 'Profile not visible',         'My profile does not appear in skill search results.',             'Resolved', 'Skills were missing on the profile. Fixed.',                     '2026-09-02 09:00:00'),
+(26, 11,   'Unable to upload audio files','Audio files larger than 10MB cannot be shared.',                  'Open',     NULL,                                                            '2026-11-18 09:00:00'),
+(13, NULL, 'Spam proposals',              'Another user is copying my proposal text.',                       'Open',     NULL,                                                            '2026-11-21 09:00:00'),
+(25, 10,   'Contract terms',              'Need to add a confidentiality clause to the assignment.',         'Open',     NULL,                                                            '2026-11-12 09:00:00');
+
